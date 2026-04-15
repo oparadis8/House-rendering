@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deck 3D Visualizer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0e1117; font-family: 'Georgia', serif; overflow: hidden; }
+
+#ui {
+position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+background: linear-gradient(180deg, rgba(14,17,23,0.97) 0%, rgba(14,17,23,0.0) 100%);
+padding: 14px 20px 28px;
+pointer-events: none;
+}
+#ui > * { pointer-events: all; }
+
+h1 {
+font-size: 0.85rem; font-weight: 400; letter-spacing: 0.14em;
+text-transform: uppercase; color: #c8a96e; margin-bottom: 10px;
+display: inline-block;
+}
+.controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+button {
+padding: 6px 16px; background: rgba(20,22,28,0.9); color: #c8a96e;
+border: 1px solid rgba(200,169,110,0.4); border-radius: 3px; cursor: pointer;
+font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase;
+font-family: Georgia, serif; transition: all 0.18s;
+backdrop-filter: blur(4px);
+}
+button:hover { border-color: #c8a96e; background: rgba(200,169,110,0.12); }
+button.active { background: #c8a96e; color: #0e1117; border-color: #c8a96e; }
+.sep { width: 1px; height: 20px; background: rgba(200,169,110,0.2); margin: 0 4px; }
+
+#hint {
+position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+font-size: 0.68rem; color: rgba(200,169,110,0.5); letter-spacing: 0.08em;
+text-transform: uppercase; pointer-events: none; text-align: center;
+}
+
+#legend {
+position: fixed; bottom: 16px; right: 20px; z-index: 10;
+background: rgba(14,17,23,0.88); border: 1px solid rgba(200,169,110,0.2);
+border-radius: 6px; padding: 10px 14px; backdrop-filter: blur(6px);
+}
+#legend h3 { font-size: 0.65rem; color: #c8a96e; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 7px; font-weight: 400; }
+.leg-item { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; font-size: 0.68rem; color: #aaa; }
+.swatch { width: 14px; height: 14px; border-radius: 2px; flex-shrink: 0; }
+
+canvas { display: block; }
+</style>
+
+</head>
+<body>
+
+<div id="ui">
+  <h1>Backyard Deck Visualizer</h1>
+  <div class="controls">
+    <button id="btnA" class="active" onclick="setOption('A')">Option A — Elevated Deck</button>
+    <button id="btnB" onclick="setOption('B')">Option B — Ground Patio</button>
+    <div class="sep"></div>
+    <button onclick="setCamera('back')">Back View</button>
+    <button onclick="setCamera('side')">Side View</button>
+    <button onclick="setCamera('top')">Top View</button>
+    <button onclick="setCamera('iso')">Isometric</button>
+    <div class="sep"></div>
+    <button id="btnDay" class="active" onclick="setLighting('day')">Day</button>
+    <button id="btnEvening" onclick="setLighting('evening')">Evening</button>
+  </div>
+</div>
+
+<div id="hint">Drag to orbit · Scroll to zoom · Right-drag to pan</div>
+
+<div id="legend">
+  <h3>Legend</h3>
+  <div class="leg-item"><div class="swatch" style="background:#8B7355"></div>House (white clapboard)</div>
+  <div class="leg-item"><div class="swatch" style="background:#4a7a4a"></div>Green shingle siding</div>
+  <div class="leg-item"><div class="swatch" style="background:#c8882a"></div>Cedar deck / patio</div>
+  <div class="leg-item"><div class="swatch" style="background:#6a9a6a"></div>Lawn</div>
+  <div class="leg-item"><div class="swatch" style="background:#d4a84a" id="optLegColor"></div><span id="optLegText">Deck + railings</span></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+// ─── Scene setup ──────────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0xc9dff5, 40, 120);
+
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 300);
+camera.position.set(18, 14, 26);
+camera.lookAt(0, 4, 0);
+
+// ─── Orbit Controls (manual implementation, no import needed) ─────────────────
+let isPointerDown = false, pointerButton = 0;
+let lastX = 0, lastY = 0;
+let spherical = { theta: 0.55, phi: 1.05, radius: 32 };
+let target = new THREE.Vector3(0, 3, 0);
+
+function updateCamera() {
+  const x = target.x + spherical.radius * Math.sin(spherical.phi) * Math.sin(spherical.theta);
+  const y = target.y + spherical.radius * Math.cos(spherical.phi);
+  const z = target.z + spherical.radius * Math.sin(spherical.phi) * Math.cos(spherical.theta);
+  camera.position.set(x, y, z);
+  camera.lookAt(target);
+}
+updateCamera();
+
+renderer.domElement.addEventListener('pointerdown', e => {
+  isPointerDown = true; pointerButton = e.button;
+  lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener('pointerup', () => isPointerDown = false);
+window.addEventListener('pointermove', e => {
+  if (!isPointerDown) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  if (pointerButton === 2 || e.ctrlKey) {
+    // pan
+    const right = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    camera.getWorldDirection(up);
+    right.crossVectors(up, camera.up).normalize();
+    const upV = new THREE.Vector3(0,1,0);
+    target.addScaledVector(right, -dx * 0.015);
+    target.addScaledVector(upV, dy * 0.015);
+  } else {
+    spherical.theta -= dx * 0.007;
+    spherical.phi = Math.max(0.15, Math.min(Math.PI * 0.48, spherical.phi + dy * 0.007));
+  }
+  updateCamera();
+});
+renderer.domElement.addEventListener('wheel', e => {
+  spherical.radius = Math.max(8, Math.min(80, spherical.radius + e.deltaY * 0.04));
+  updateCamera();
+}, { passive: true });
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+
+// ─── Materials ────────────────────────────────────────────────────────────────
+const mats = {
+  whiteClapboard:  new THREE.MeshLambertMaterial({ color: 0xf2ede4 }),
+  greenShingle:    new THREE.MeshLambertMaterial({ color: 0x3d6b3d }),
+  darkRoof:        new THREE.MeshLambertMaterial({ color: 0x2a2e2a }),
+  stone:           new THREE.MeshLambertMaterial({ color: 0x8a7a6a }),
+  window:          new THREE.MeshLambertMaterial({ color: 0x9bbfd4, transparent: true, opacity: 0.7 }),
+  windowFrame:     new THREE.MeshLambertMaterial({ color: 0xf0ece4 }),
+  door:            new THREE.MeshLambertMaterial({ color: 0x1a2a1a }),
+  cedarDeck:       new THREE.MeshLambertMaterial({ color: 0xc8882a }),
+  cedarRail:       new THREE.MeshLambertMaterial({ color: 0xa06820 }),
+  concrete:        new THREE.MeshLambertMaterial({ color: 0xb8aa98 }),
+  paver:           new THREE.MeshLambertMaterial({ color: 0xc0b090 }),
+  lawn:            new THREE.MeshLambertMaterial({ color: 0x4e7a38 }),
+  soil:            new THREE.MeshLambertMaterial({ color: 0x3a2a18 }),
+  grill:           new THREE.MeshLambertMaterial({ color: 0x222222 }),
+  grillBody:       new THREE.MeshLambertMaterial({ color: 0x333333 }),
+  tableTop:        new THREE.MeshLambertMaterial({ color: 0xd4a84a }),
+  chairSeat:       new THREE.MeshLambertMaterial({ color: 0xb87820 }),
+  outbuilding:     new THREE.MeshLambertMaterial({ color: 0xe8e4dc }),
+  outRoof:         new THREE.MeshLambertMaterial({ color: 0x2e3230 }),
+  sky:             new THREE.MeshLambertMaterial({ color: 0x7ab8d8, side: THREE.BackSide }),
+  shrub:           new THREE.MeshLambertMaterial({ color: 0x2d5e2d }),
+  trellis:         new THREE.MeshLambertMaterial({ color: 0xd8d0c0 }),
+};
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function box(w, h, d, mat, x=0, y=0, z=0, rx=0, ry=0) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const m = new THREE.Mesh(g, mat);
+  m.position.set(x, y, z);
+  m.rotation.x = rx; m.rotation.y = ry;
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+function cyl(rt, rb, h, mat, x=0, y=0, z=0, segs=8) {
+  const g = new THREE.CylinderGeometry(rt, rb, h, segs);
+  const m = new THREE.Mesh(g, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+function addTo(parent, ...children) { children.forEach(c => parent.add(c)); }
+
+// ─── Ground ───────────────────────────────────────────────────────────────────
+const ground = box(80, 0.2, 80, mats.lawn, 0, -0.1, 0);
+scene.add(ground);
+// soil beds
+scene.add(box(10, 0.15, 1.2, mats.soil, 0, 0.05, -5.5));
+
+// ─── Main House ───────────────────────────────────────────────────────────────
+// Based on photo: ~3 story colonial, ~28ft wide, ~38ft tall to peak
+// Coordinates: house centered at x=0, sitting on ground (y=0)
+// Foundation / basement (stone): 0–2.2
+// 1st floor: 2.2–7.2
+// 2nd floor: 7.2–12.2
+// Attic / green shingle: 12.2–16.5
+// Roof peak: 16.5–22
+
+const house = new THREE.Group();
+scene.add(house);
+
+// Stone foundation
+addTo(house, box(14, 2.2, 10, mats.stone, 0, 1.1, 0));
+
+// 1st floor clapboard
+addTo(house, box(14, 5, 10, mats.whiteClapboard, 0, 4.7, 0));
+
+// 2nd floor green shingle (set back slightly for porch roof look)
+addTo(house, box(14, 5, 10, mats.greenShingle, 0, 9.7+0.5, 0));
+
+// Attic green shingle
+addTo(house, box(14, 4, 9.5, mats.greenShingle, 0, 15.2, 0));
+
+// Main roof (hip style)
+const roofGeo = new THREE.CylinderGeometry(0.01, 8.5, 5.5, 4);
+const roofMesh = new THREE.Mesh(roofGeo, mats.darkRoof);
+roofMesh.position.set(0, 21.5, 0);
+roofMesh.rotation.y = Math.PI / 4;
+roofMesh.castShadow = true;
+house.add(roofMesh);
+
+// Dormer
+const dormer = new THREE.Group();
+addTo(dormer,
+  box(3.2, 3, 2, mats.greenShingle, 0, 19.5, -3.5),
+  box(3.2, 0.1, 2.5, mats.darkRoof, 0, 21.1, -3.5),
+);
+// dormer window
+addTo(dormer, box(1.8, 1.8, 0.15, mats.window, 0, 19.5, -4.52));
+addTo(dormer, box(2.0, 2.0, 0.12, mats.windowFrame, 0, 19.5, -4.54));
+house.add(dormer);
+
+// ── Windows ──
+function addWindow(px, py, pz, wr=1.4, wh=1.8) {
+  house.add(box(wr+0.2, wh+0.2, 0.12, mats.windowFrame, px, py, pz));
+  house.add(box(wr, wh, 0.14, mats.window, px, py, pz));
+}
+// 1st floor windows
+addWindow(-4.5, 5.2, -5.05);
+addWindow(4.5,  5.2, -5.05);
+// Sliding door (center, 1st floor back)
+house.add(box(3.4, 3.8, 0.14, mats.windowFrame, 0, 4.8, -5.05));
+house.add(box(3.2, 3.6, 0.15, mats.window,      0, 4.8, -5.05));
+// Basement door
+house.add(box(1.6, 2.4, 0.14, mats.door, 3.8, 3.1, -5.05));
+// Side vestibule door
+house.add(box(1.4, 2.4, 0.14, mats.door, -5.8, 3.1, 0.15));
+
+// 2nd floor windows
+addWindow(-4.5, 10.4, -5.05);
+addWindow( 0,   10.4, -5.05);
+addWindow( 4.5, 10.4, -5.05);
+addWindow(-4.5, 10.4,  5.05);
+addWindow( 4.5, 10.4,  5.05);
+// 3rd floor / attic windows
+addWindow(-3.5, 15.2, -5.05);
+addWindow( 3.5, 15.2, -5.05);
+
+// Porch on left side (vestibule)
+const porch = new THREE.Group();
+addTo(porch,
+  box(3, 0.25, 4, mats.whiteClapboard, -6.5, 2.3, 1.5),
+  box(0.2, 2.2, 0.2, mats.windowFrame, -5.1, 3.4, -0.3),
+  box(0.2, 2.2, 0.2, mats.windowFrame, -7.9, 3.4, -0.3),
+  box(3.2, 0.25, 0.2, mats.whiteClapboard, -6.5, 4.5, -0.3),
+);
+house.add(porch);
+
+// Existing small balcony railing (matches the cedar railing visible in photo)
+const balcony = new THREE.Group();
+addTo(balcony,
+  box(3.2, 0.18, 0.9, mats.cedarDeck, 0, 2.28, -5.5),
+  box(0.08, 1.0, 0.08, mats.cedarRail, -1.5, 2.8, -5.95),
+  box(0.08, 1.0, 0.08, mats.cedarRail, -0.5, 2.8, -5.95),
+  box(0.08, 1.0, 0.08, mats.cedarRail,  0.5, 2.8, -5.95),
+  box(0.08, 1.0, 0.08, mats.cedarRail,  1.5, 2.8, -5.95),
+  box(3.2, 0.1, 0.08, mats.cedarRail, 0, 3.25, -5.95),
+);
+house.add(balcony);
+
+// ─── Outbuilding (garage/barn in back-right) ──────────────────────────────────
+const outbldg = new THREE.Group();
+outbldg.position.set(12, 0, -8);
+addTo(outbldg,
+  box(8, 6, 7, mats.outbuilding, 0, 3, 0),
+);
+const oRoof = new THREE.Mesh(new THREE.CylinderGeometry(0.01,5.5,3.5,4), mats.outRoof);
+oRoof.position.set(0,7.75,0); oRoof.rotation.y = Math.PI/4;
+oRoof.castShadow = true;
+outbldg.add(oRoof);
+// outbuilding windows
+outbldg.add(box(1.2,1.4,0.12, mats.window, -2,4,-3.52));
+outbldg.add(box(1.2,1.4,0.12, mats.window,  2,4,-3.52));
+outbldg.add(box(1.5,2.2,0.12, mats.door,    0,2.5,-3.52));
+scene.add(outbldg);
+
+// Trellis arch
+const trellis = new THREE.Group();
+trellis.position.set(5.5, 0, -6.5);
+addTo(trellis,
+  box(0.15, 4.5, 0.15, mats.trellis,  1,  2.25, 0),
+  box(0.15, 4.5, 0.15, mats.trellis, -1,  2.25, 0),
+  box(2.4,  0.15, 0.15, mats.trellis, 0,  4.4,  0),
+  box(2.2,  0.15, 0.15, mats.trellis, 0,  3.8,  0),
+);
+scene.add(trellis);
+
+// Shrubs
+function shrub(x,y,z,s=0.8) {
+  const g = new THREE.SphereGeometry(s, 7, 6);
+  const m = new THREE.Mesh(g, mats.shrub);
+  m.position.set(x,y,z); m.castShadow = true;
+  scene.add(m);
+}
+shrub(-1, 0.8, -6.2, 0.7);
+shrub( 1, 0.8, -6.2, 0.7);
+shrub(-5, 0.9, -5.8, 0.9);
+shrub( 8, 0.7, -1,   0.6);
+
+// Trees (background)
+function tree(x,z) {
+  const trunk = cyl(0.25, 0.3, 4, new THREE.MeshLambertMaterial({color:0x5a3a1a}), x, 2, z);
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(2.5,8,7), new THREE.MeshLambertMaterial({color:0x2a5a25}));
+  canopy.position.set(x,5.5,z); canopy.castShadow=true;
+  scene.add(trunk, canopy);
+}
+tree(-14, -5); tree(-13, 2); tree(14, -10); tree(16, -3);
+
+// Pathway / stone patio existing
+scene.add(box(10, 0.1, 2.5, mats.concrete, 0, 0.05, -7.2));
+
+// ─── Option groups ────────────────────────────────────────────────────────────
+const optionA = new THREE.Group(); // Elevated deck
+const optionB = new THREE.Group(); // Ground patio
+scene.add(optionA);
+scene.add(optionB);
+
+// ══ OPTION A: ELEVATED DECK ══════════════════════════════════════════════════
+// Deck platform sits at ~y=2.2 (top of stone foundation = door threshold)
+// Door sill is at y=2.2+0 = 2.2 above grade (foundation top)
+// House door threshold: y = 2.2 + 0 = 2.2 (ground of 1st floor interior is at y=2.2)
+// Door threshold: y=2.2, so deck surface: y=2.3
+// Deck: 14ft wide (x: -7 to 7), 12ft deep (z: -5 to -14 = from house to yard)
+// In scene units let's say 1 unit = 1ft
+
+const deckY = 2.3;
+const deckSurface = new THREE.Group();
+
+// Deck boards
+for (let b = 0; b < 11; b++) {
+  deckSurface.add(box(14, 0.2, 0.9, mats.cedarDeck, 0, deckY, -6 - b * 0.95));
+}
+
+// Support posts (6 posts)
+const postPositions = [[-6,-3],[-6,-9],[-6,-14],[6,-3],[6,-9],[6,-14]];
+postPositions.forEach(([px,pz]) => {
+  // Vertical post from ground to deck
+  deckSurface.add(box(0.3, deckY, 0.3, mats.cedarRail, px, deckY/2, pz));
+  // Concrete footing
+  deckSurface.add(cyl(0.4,0.5,0.4, mats.concrete, px, 0.2, pz));
+});
+
+// Beam under deck (structural crossbeam)
+deckSurface.add(box(14, 0.4, 0.4, mats.cedarRail, 0, deckY - 0.5, -14));
+deckSurface.add(box(14, 0.4, 0.4, mats.cedarRail, 0, deckY - 0.5, -3));
+
+// Railings: front + two sides (no railing on house side)
+function addRailing(x1, z1, x2, z2, y) {
+  const dx = x2-x1, dz = z2-z1;
+  const len = Math.sqrt(dx*dx+dz*dz);
+  const cx = (x1+x2)/2, cz = (z1+z2)/2;
+  const angle = Math.atan2(dx, dz);
+  // Top rail
+  deckSurface.add(box(len, 0.12, 0.12, mats.cedarRail, cx, y+0.9, cz, 0, angle));
+  // Bottom rail
+  deckSurface.add(box(len, 0.1, 0.1, mats.cedarRail, cx, y+0.3, cz, 0, angle));
+  // Balusters
+  const n = Math.floor(len / 0.5);
+  for (let i = 1; i < n; i++) {
+    const t = i/n;
+    deckSurface.add(box(0.08, 0.9, 0.08, mats.cedarRail, x1+dx*t, y+0.5, z1+dz*t));
+  }
+  // End posts
+  deckSurface.add(box(0.12, 1.1, 0.12, mats.cedarRail, x1, y+0.55, z1));
+  deckSurface.add(box(0.12, 1.1, 0.12, mats.cedarRail, x2, y+0.55, z2));
+}
+
+addRailing(-7, -3, -7, -14, deckY);   // left side
+addRailing( 7, -3,  7, -14, deckY);   // right side (open for stairs)
+addRailing(-7, -14, 4.5, -14, deckY); // front (gap for stairs on right)
+
+// Stairs: 5 steps from deck down to grade on right side
+const stairX = 7;
+for (let s = 0; s < 5; s++) {
+  const stepY = deckY - s * (deckY / 5);
+  const stepZ = -14 + s * 1.0;
+  deckSurface.add(box(3.5, 0.18, 1.0, mats.cedarDeck, stairX + 1.75 - 0.4, stepY - 0.09, stepZ));
+}
+// Stair stringers
+deckSurface.add(box(0.18, deckY, 0.18, mats.cedarRail, stairX + 0.1, deckY/2, -14));
+deckSurface.add(box(0.18, deckY, 0.18, mats.cedarRail, stairX + 3.5, deckY/2, -11));
+
+// ── Furniture on deck ──
+// Grill
+const grillA = new THREE.Group();
+addTo(grillA,
+  cyl(0.7, 0.7, 1.0, mats.grillBody, -5, deckY+0.7, -4.5, 16),
+  cyl(0.72, 0.72, 0.05, mats.grill, -5, deckY+1.2, -4.5, 16),
+  box(0.1, 1.0, 0.1, mats.grill, -5.5, deckY+0.4, -4.0),
+  box(0.1, 1.0, 0.1, mats.grill, -4.5, deckY+0.4, -4.0),
+  box(0.1, 1.0, 0.1, mats.grill, -5.5, deckY+0.4, -5.0),
+  box(0.1, 1.0, 0.1, mats.grill, -4.5, deckY+0.4, -5.0),
+  box(0.15, 0.5, 1.4, mats.grill, -4.2, deckY+1.05, -4.5),
+);
+optionA.add(grillA);
+
+// Table for 6
+const tableA = new THREE.Group();
+const tableY = deckY;
+addTo(tableA,
+  cyl(2.2, 2.2, 0.1, mats.tableTop, 0.5, tableY+0.8, -9, 32),
+  cyl(0.1, 0.1, 0.75, mats.cedarRail, 0.5, tableY+0.4, -9),
+);
+// 6 chairs
+[0,60,120,180,240,300].forEach(deg => {
+  const rad = deg * Math.PI/180;
+  const cx = 0.5 + Math.cos(rad)*3.0, cz = -9 + Math.sin(rad)*3.0;
+  addTo(tableA,
+    box(1.0, 0.08, 1.0, mats.chairSeat, cx, tableY+0.55, cz),
+    box(0.08, 0.55, 0.08, mats.cedarRail, cx-0.4, tableY+0.28, cz-0.4),
+    box(0.08, 0.55, 0.08, mats.cedarRail, cx+0.4, tableY+0.28, cz-0.4),
+    box(0.08, 0.55, 0.08, mats.cedarRail, cx-0.4, tableY+0.28, cz+0.4),
+    box(0.08, 0.55, 0.08, mats.cedarRail, cx+0.4, tableY+0.28, cz+0.4),
+    box(1.0, 0.06, 0.08, mats.cedarRail, cx, tableY+0.85, cz+0.46),
+  );
+});
+optionA.add(tableA);
+optionA.add(deckSurface);
+
+// ══ OPTION B: GROUND PATIO ════════════════════════════════════════════════════
+// Patio at grade (y=0.08), pavers, wider (~18×14ft)
+// Small landing + 5 steps from door threshold (y=2.2) down to patio
+
+const patioGrp = new THREE.Group();
+
+// Paver surface (rows of pavers)
+for (let row = 0; row < 13; row++) {
+  for (let col = 0; col < 10; col++) {
+    const offset = row % 2 === 0 ? 0 : 0.7;
+    const px = -7 + col * 1.4 + offset;
+    const pz = -5.5 - row * 1.0;
+    const shade = 0.85 + Math.sin(row*3.7+col*2.3)*0.08;
+    const pMat = new THREE.MeshLambertMaterial({color: new THREE.Color(shade*0.75, shade*0.68, shade*0.56)});
+    const paver = box(1.3, 0.12, 0.9, pMat, px, 0.06, pz);
+    patioGrp.add(paver);
+  }
+}
+
+// Patio border stones
+for (let i = 0; i < 14; i++) {
+  patioGrp.add(box(1.35, 0.18, 0.45, mats.stone, -6.3+i*1.0, 0.09, -18.1));
+  patioGrp.add(box(1.35, 0.18, 0.45, mats.stone, -6.3+i*1.0, 0.09, -5.1));
+}
+for (let i = 0; i < 14; i++) {
+  patioGrp.add(box(0.45, 0.18, 1.0, mats.stone, -7.3, 0.09, -5.5-i*1.0));
+  patioGrp.add(box(0.45, 0.18, 1.0, mats.stone,  7.1, 0.09, -5.5-i*1.0));
+}
+
+// Landing at door (small platform at y=2.2)
+const landY = 2.2;
+patioGrp.add(box(3.6, 0.2, 1.5, mats.concrete, 0, landY, -6.3));
+
+// 5 steps down from landing to grade
+for (let s = 0; s < 5; s++) {
+  const stepH = landY / 5;
+  const sy = landY - s * stepH;
+  const sz = -6.3 - 0.5 - s * 0.85;
+  const sw = 3.6 - s * 0.15;
+  patioGrp.add(box(sw, 0.2, 0.8, mats.concrete, 0, sy - stepH, sz));
+}
+
+// Side walls of stair
+patioGrp.add(box(0.2, landY, 0.18, mats.stone, -1.9, landY/2, -8.5));
+patioGrp.add(box(0.2, landY, 0.18, mats.stone,  1.9, landY/2, -8.5));
+
+// ── Furniture on patio ──
+const grillB = new THREE.Group();
+grillB.position.set(-5.5, 0, -6.5);
+addTo(grillB,
+  cyl(0.7,0.7,1.0, mats.grillBody, 0,0.7,0, 16),
+  cyl(0.72,0.72,0.05, mats.grill, 0,1.2,0, 16),
+  box(0.1,1.0,0.1, mats.grill,-0.5,0.4,-0.5),
+  box(0.1,1.0,0.1, mats.grill, 0.5,0.4,-0.5),
+  box(0.1,1.0,0.1, mats.grill,-0.5,0.4, 0.5),
+  box(0.1,1.0,0.1, mats.grill, 0.5,0.4, 0.5),
+  box(0.15,0.5,1.4, mats.grill, 0.8,0.85,0),
+);
+patioGrp.add(grillB);
+
+const tableB = new THREE.Group();
+addTo(tableB,
+  cyl(2.2,2.2,0.1, mats.tableTop, 1, 0.75, -12, 32),
+  cyl(0.1,0.1,0.7, mats.cedarRail, 1, 0.37, -12),
+);
+[0,60,120,180,240,300].forEach(deg => {
+  const rad = deg * Math.PI/180;
+  const cx = 1 + Math.cos(rad)*3.0, cz = -12 + Math.sin(rad)*3.0;
+  addTo(tableB,
+    box(1.0,0.08,1.0, mats.chairSeat, cx, 0.52, cz),
+    box(0.08,0.5,0.08, mats.cedarRail, cx-0.4,0.27,cz-0.4),
+    box(0.08,0.5,0.08, mats.cedarRail, cx+0.4,0.27,cz-0.4),
+    box(0.08,0.5,0.08, mats.cedarRail, cx-0.4,0.27,cz+0.4),
+    box(0.08,0.5,0.08, mats.cedarRail, cx+0.4,0.27,cz+0.4),
+    box(1.0,0.06,0.08, mats.cedarRail, cx,0.82,cz+0.46),
+  );
+});
+patioGrp.add(tableB);
+
+optionB.add(patioGrp);
+optionB.visible = false;
+
+// ─── Lighting ─────────────────────────────────────────────────────────────────
+const ambientLight = new THREE.AmbientLight(0xfff4e0, 0.55);
+scene.add(ambientLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff5e0, 1.3);
+sunLight.position.set(20, 35, 15);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 0.5;
+sunLight.shadow.camera.far = 120;
+sunLight.shadow.camera.left = -40;
+sunLight.shadow.camera.right = 40;
+sunLight.shadow.camera.top = 40;
+sunLight.shadow.camera.bottom = -40;
+sunLight.shadow.bias = -0.001;
+scene.add(sunLight);
+
+const fillLight = new THREE.DirectionalLight(0xc8d8ff, 0.3);
+fillLight.position.set(-15, 10, -10);
+scene.add(fillLight);
+
+// Evening light (toggled)
+const eveningAmbient = new THREE.AmbientLight(0xff8833, 0.45);
+eveningAmbient.visible = false;
+scene.add(eveningAmbient);
+const eveningSun = new THREE.DirectionalLight(0xff7722, 0.9);
+eveningSun.position.set(-25, 8, 10);
+eveningSun.castShadow = true;
+eveningSun.visible = false;
+scene.add(eveningSun);
+
+// ─── State & Controls ─────────────────────────────────────────────────────────
+let currentOption = 'A';
+
+function setOption(opt) {
+  currentOption = opt;
+  optionA.visible = opt === 'A';
+  optionB.visible = opt === 'B';
+  document.getElementById('btnA').classList.toggle('active', opt==='A');
+  document.getElementById('btnB').classList.toggle('active', opt==='B');
+  const leg = document.getElementById('optLegText');
+  const swatch = document.getElementById('optLegColor');
+  if (opt==='A') { leg.textContent='Elevated deck + railings'; swatch.style.background='#c8882a'; }
+  else           { leg.textContent='Ground patio (pavers)';   swatch.style.background='#c0b090'; }
+}
+
+const camPresets = {
+  back: { theta: Math.PI, phi: 1.05, radius: 32, tx:0, ty:3, tz:0 },
+  side: { theta: Math.PI*0.5, phi: 1.0, radius: 30, tx:0, ty:3, tz:-5 },
+  top:  { theta: Math.PI, phi: 0.2, radius: 40, tx:0, ty:0, tz:-5 },
+  iso:  { theta: Math.PI*1.25, phi: 0.9, radius: 36, tx:0, ty:3, tz:-4 },
+};
+function setCamera(preset) {
+  const p = camPresets[preset];
+  spherical.theta = p.theta; spherical.phi = p.phi; spherical.radius = p.radius;
+  target.set(p.tx, p.ty, p.tz);
+  updateCamera();
+}
+
+function setLighting(mode) {
+  document.getElementById('btnDay').classList.toggle('active', mode==='day');
+  document.getElementById('btnEvening').classList.toggle('active', mode==='evening');
+  if (mode==='day') {
+    ambientLight.visible = true; sunLight.visible = true; fillLight.visible = true;
+    eveningAmbient.visible = false; eveningSun.visible = false;
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.Fog(0xc9dff5, 40, 120);
+    renderer.toneMappingExposure = 1.1;
+  } else {
+    ambientLight.visible = false; sunLight.visible = false; fillLight.visible = false;
+    eveningAmbient.visible = true; eveningSun.visible = true;
+    scene.background = new THREE.Color(0xff7733);
+    scene.fog = new THREE.Fog(0xdd6622, 35, 100);
+    renderer.toneMappingExposure = 0.85;
+  }
+}
+
+window.setOption = setOption;
+window.setCamera = setCamera;
+window.setLighting = setLighting;
+
+// ─── Animate ──────────────────────────────────────────────────────────────────
+function animate() {
+  requestAnimationFrame(animate);
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+
+</body>
+</html>
